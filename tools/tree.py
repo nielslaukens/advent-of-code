@@ -2,7 +2,7 @@
 Tree traversal
 """
 from __future__ import annotations
-
+from warnings import deprecated
 import abc
 import enum
 import typing
@@ -59,7 +59,7 @@ class _TraverseTree_BreathFirst_or_DepthFirstPre(_TraverseTree, abc.ABC):
         # we need a data structure that is efficient to:
         #  - get the first element
         #  - remove the first element
-        #  - append (DepthFirst) or prepend (DepthFirstPre) elements
+        #  - append (BreathFirst) or prepend (DepthFirstPre) elements
         self.node_queue = collections.deque([
             iter([start_node])
         ])
@@ -187,12 +187,14 @@ class TraverseTreeDepthFirstPost(_TraverseTree):
 # DEPRECATED FUNCTIONS BELOW
 
 
+@deprecated("Use TraverseTree classes instead")
 class Order(enum.Enum):
     BreathFirst = enum.auto()
     DepthFirstPre = enum.auto()
     DepthFirstPost = enum.auto()
 
 
+@deprecated("Use TraverseTreeBreathFirst class instead")
 def traverse_breath_first(
         start_node: Node,
         branches: typing.Callable[[Node], typing.Iterable[Node]],

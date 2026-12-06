@@ -2,13 +2,14 @@
 Deprecated: Use tree.py instead
 """
 from __future__ import annotations
-
+from warnings import deprecated
 import math
 import numbers
 
 import typing
 
 
+@deprecated("Use tree.py instead")
 class Tree:
     def branches(self) -> typing.Collection[tuple[typing.Any, Tree]]:
         """
@@ -73,6 +74,7 @@ class Tree:
         return False
 
 
+@deprecated("Use tree.py instead")
 class Leaf(Tree):
     def __init__(self, score: numbers.Real):
         self.score = score

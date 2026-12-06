@@ -15,6 +15,16 @@ def tuple_add(a: NTuple, b: NTuple) -> NTuple:
     )
 
 
+def tuple_neg(a: NTuple) -> NTuple:
+    return tuple(
+        -a[d]
+        for d in range(len(a))
+    )
+
+
+def tuple_sub(a: NTuple, b: NTuple) -> NTuple:
+    return tuple_add(a, tuple_neg(b))
+
 def adjacent_positions(location: NTuple) -> typing.Generator[NTuple, None, None]:
     """
     Multi-dimensional adjacency iterator
