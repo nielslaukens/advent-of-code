@@ -1,0 +1,5 @@
+A is at 0,0
+A is between B and F
+C is 1,1 from B
+X is between C and E
+E is 1,1 from F

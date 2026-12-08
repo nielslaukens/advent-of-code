@@ -1,6 +1,10 @@
+import math
+import typing
 from pprint import pprint
 
-from tools import tuple_tools, tree
+import numpy as np
+
+from tools import tuple_tools
 
 
 class FullInstruction:
@@ -10,6 +14,22 @@ class FullInstruction:
 
     def __repr__(self) -> str:
         return f"{self.point} {self.instr}"
+
+    def mentions(self, point: str) -> Instruction | None:
+        if self.point == point:
+            return self.instr
+        if isinstance(self.instr, IsAtInstruction):
+            return None
+        elif isinstance(self.instr, IsFromInstruction):
+            if point == self.instr.ref:
+                return IsFromInstruction(self.point, tuple_tools.tuple_neg(self.instr.offset))
+        elif isinstance(self.instr, BetweenInstruction):
+            if point == self.instr.a:
+                return TwiceInstruction(self.instr.b, self.point)
+            elif point == self.instr.b:
+                return TwiceInstruction(self.instr.a, self.point)
+        else:
+            raise RuntimeError(f"Invalid instruction: {self.instr}")
 
 class Instruction:
     pass
@@ -46,6 +66,22 @@ class BetweenInstruction(Instruction):
 
     def __eq__(self, other) -> bool:
         if isinstance(other, BetweenInstruction):
+            return self.a == other.a and self.b == other.b
+        return False
+
+class TwiceInstruction(Instruction):
+    def __init__(self, a: str, b: str):
+        self.a = a
+        self.b = b
+
+    def __repr__(self) -> str:
+        return f"is twice {self.a}->{self.b}"
+
+    def __hash__(self) -> int:
+        return hash((self.a, self.b))
+
+    def __eq__(self, other) -> bool:
+        if isinstance(other, TwiceInstruction):
             return self.a == other.a and self.b == other.b
         return False
 
@@ -93,131 +129,60 @@ with open("input.txt", "r") as file:
         fi = parse(line.strip())
         instructions.append(fi)
 
-
-rev_map = {}
-for i in instructions:
-    rev_map.setdefault(i.instr, []).append(i.point)
-for instr, point_list in rev_map.items():
-    for i in point_list:
-        for j in point_list:
-            if i != j:
-                instructions.append(FullInstruction(i, IsFromInstruction(j, (0, 0))))
-
-coords: dict[str, tuple[int, int]] = {}
-rel_coords: dict[str, dict[str, tuple[int, int]]] = {}
-changed = 1
-def set_coords(point: str, c: tuple[int, int]):
-    global changed
-    if point in coords:
-        if c != coords[point]:
-            raise ValueError("mismatched duplicates")
-        return
-    changed += 1
-    coords[point] = c
-def _set_rel_coords(point: str, ref: str, offset: tuple[int, int]):
-    global changed
-    if point in rel_coords:
-        if ref in rel_coords[point]:
-            if offset != rel_coords[point][ref]:
-                raise ValueError("mismatched duplicates")
-            return
-    changed += 1
-    rel_coords.setdefault(point, {})
-    rel_coords[point][ref] = offset
-def set_rel_coords(point: str, ref: str, offset: tuple[int, int]):
-    _set_rel_coords(point, ref, offset)
-    _set_rel_coords(ref, point, tuple_tools.tuple_neg(offset))
-
-
-while changed:
-    changed = 0
-    for fi in instructions:
-        if isinstance(fi.instr, IsAtInstruction):
-            set_coords(fi.point, fi.instr.coords)
-
-        elif isinstance(fi.instr, IsFromInstruction):
-            if fi.instr.ref in coords:
-                set_coords(fi.point, tuple_tools.tuple_add(
-                    coords[fi.instr.ref],
-                    fi.instr.offset,
-                ))
-            elif fi.point in coords:
-                set_coords(fi.instr.ref, tuple_tools.tuple_add(
-                    coords[fi.point],
-                    tuple_tools.tuple_neg(fi.instr.offset)
-                ))
-            else:
-                set_rel_coords(fi.point, fi.instr.ref, fi.instr.offset)
-
-        elif isinstance(fi.instr, BetweenInstruction):
-            if fi.instr.a in coords and fi.instr.b in coords:
-                set_coords(fi.point, (
-                    int((coords[fi.instr.a][0] + coords[fi.instr.b][0]) // 2),
-                    int((coords[fi.instr.a][1] + coords[fi.instr.b][1]) // 2),
-                ))
-            elif fi.point in coords and fi.instr.a in coords:
-                d = tuple_tools.tuple_sub(coords[fi.point], coords[fi.instr.a])
-                set_coords(fi.instr.b, tuple_tools.tuple_add(
-                    tuple_tools.tuple_add(
-                        coords[fi.instr.a],
-                        d), d)
-                    )
-            elif fi.point in coords and fi.instr.b in coords:
-                d = tuple_tools.tuple_sub(coords[fi.point], coords[fi.instr.b])
-                set_coords(fi.instr.a, tuple_tools.tuple_add(
-                    tuple_tools.tuple_add(
-                        coords[fi.instr.b],
-                        d), d)
-                    )
-
-            # TODO: can we prove that a == b? then point == a == b
-            # or rather: can we prove that a+f == c, and that b+f == c
-            link = find_link(fi.instr.a, fi.instr.b)
-
+pprint(instructions)
+name_to_index = {}
+A = np.zeros((0, 0))
+B = np.zeros((0,))
+def lookup_name(name: str) -> int:
+    global A
+    try:
+        return name_to_index[name]
+    except KeyError:
+        name_to_index[name] = len(name_to_index)
+        if A.shape[0] == 0:
+            A = np.zeros((0, 2*len(name_to_index)))
         else:
-            print(fi)
+            A = np.hstack((A, np.zeros((A.shape[0], 2))))
+        return name_to_index[name]
 
-RED = '\u001b[31m'
-RESET = '\u001b[0m'
 for fi in instructions:
+    i_p = lookup_name(fi.point)
     if isinstance(fi.instr, IsAtInstruction):
         pass
     elif isinstance(fi.instr, IsFromInstruction):
-        pic = fi.point in coords
-        ric = fi.instr.ref in coords
-        if pic and ric:
-            pass
-        # elif not pic and not ric:
-        #     pass
-        else:
-            print(f"{RED if pic else ""}{fi.point}{RESET} is {fi.instr.offset} from {RED if ric else ""}{fi.instr.ref}{RESET}")
+        i_ref = lookup_name(fi.instr.ref)
     elif isinstance(fi.instr, BetweenInstruction):
-        pic = fi.point in coords
-        aic = fi.instr.a in coords
-        bic = fi.instr.b in coords
-        if pic and aic and bic:
-            pass
-        # elif not pic and not aic and not bic:
-        #     pass
-        else:
-            print(f"{RED if pic else ""}{fi.point}{RESET} is between "
-                  f"{RED if aic else ""}{fi.instr.a}{RESET} and "
-                  f"{RED if bic else ""}{fi.instr.b}{RESET}")
-    else:
-        raise RuntimeError("unreachable")
+        i_a = lookup_name(fi.instr.a)
+        i_b = lookup_name(fi.instr.b)
 
-points = set()
-for fi in instructions:
-    points.add(fi.point)
+    A_row_pair = np.zeros((2, A.shape[1]))
+    B_row_pair = np.zeros((2,))
+
+    A_row_pair[0, 2*i_p + 0] = 1  # x
+    A_row_pair[1, 2*i_p + 1] = 1  # y
+
     if isinstance(fi.instr, IsAtInstruction):
-        pass
+        B_row_pair[0] = fi.instr.coords[0]
+        B_row_pair[1] = fi.instr.coords[1]
     elif isinstance(fi.instr, IsFromInstruction):
-        points.add(fi.instr.ref)
+        A_row_pair[0, 2*i_ref+0] = -1
+        A_row_pair[1, 2*i_ref+1] = -1
+        B_row_pair[0] = fi.instr.offset[0]
+        B_row_pair[1] = fi.instr.offset[1]
     elif isinstance(fi.instr, BetweenInstruction):
-        points.add(fi.instr.a)
-        points.add(fi.instr.b)
-    else:
-        raise RuntimeError("unreachable")
-print(f"found {len(coords)} of {len(points)}")
+        A_row_pair[0, 2*i_a+0] = -0.5
+        A_row_pair[1, 2*i_a+1] = -0.5
+        A_row_pair[0, 2*i_b+0] = -0.5
+        A_row_pair[1, 2*i_b+1] = -0.5
 
-print(coords['X'])
+    A = np.vstack((A, A_row_pair))
+    B = np.hstack((B, B_row_pair))
+
+print(A)
+print(B)
+
+X = np.linalg.pinv(A) @ B
+print(name_to_index)
+print(X)
+
+print(f"X: {int(round(X[2*name_to_index['X']], 0))},{int(round(X[2*name_to_index['X']+1], 0))}")
