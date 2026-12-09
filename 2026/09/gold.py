@@ -3,7 +3,7 @@ import numpy as np
 from tools import numpy_tools, tree, tuple_tools
 
 
-def neighbours(pcb: np.ndarray, c: tuple[int, int]) -> dict[str, tuple[int, int]]:
+def neighbours(shape: tuple[int, int], c: tuple[int, int]) -> dict[str, tuple[int, int]]:
     n = {
         'up': (c[0]-1, c[1]),
         'down': (c[0]+1, c[1]),
@@ -13,7 +13,7 @@ def neighbours(pcb: np.ndarray, c: tuple[int, int]) -> dict[str, tuple[int, int]
     n = {
         k: v
         for k, v in n.items()
-        if tuple_tools.index_in_range(v, pcb.shape)
+        if tuple_tools.index_in_range(v, shape)
     }
     return n
 
@@ -80,7 +80,6 @@ def empty_tiles(pcb: np.ndarray) -> int:
             if tile == '.':
                 return True
     return False
-
 
 def price(pcb: np.ndarray) -> int:
     COST = {
@@ -163,6 +162,44 @@ def is_compatible(tile: str, neighbor: str, delta: tuple[int, int]) -> bool:
     compatible = overlap[(0, 0)] == overlap[delta]
     return compatible
 
+TILE_FROM_DIR: dict[frozenset, str] = {
+    frozenset(['left', 'right']): '-',
+    frozenset(['up', 'down']): '|',
+    frozenset(['up', 'right']): 'L',
+    frozenset(['right', 'down']): 'F',
+    frozenset(['down', 'left']): '7',
+    frozenset(['left', 'up']): 'J',
+}
+def fill_in_certainties(pcb: np.ndarray):
+    with np.nditer(pcb, flags=['multi_index']) as it:
+        for tile in it:
+            if tile != ".":
+                continue
+
+            n = neighbours(pcb.shape, it.multi_index)
+            n = {
+                k: pcb[v]
+                for k, v in n.items()
+            }
+            must = {
+                'left': n.get('left', 'x') in "L-F",
+                'right': n.get('right', 'x') in "J-7",
+                'up': n.get('up', 'x') in "7|F",
+                'down': n.get('down', 'x') in "J|L",
+            }
+            n_must = sum(must.values())
+            if len(n) == 2:
+                pcb[it.multi_index] = TILE_FROM_DIR[frozenset(n.keys())]
+            elif n_must == 2:
+                pcb[it.multi_index] = TILE_FROM_DIR[frozenset([
+                    k
+                    for k in must.keys()
+                    if must[k]
+                ])]
+            else:
+                # other opportunities?
+                pass
+    return pcb
 
 def branches(node) -> list[np.ndarray]:
     pcb, p, q, start_node = node
@@ -186,7 +223,7 @@ def branches(node) -> list[np.ndarray]:
         return [(pcb, p, q, start_node)]
 
     assert pcb[p] == '.'
-    neighs = neighbours(pcb, p)
+    neighs = neighbours(pcb.shape, p)
 
     out = []
     for t in tiles_from_coords(tuple_tools.tuple_sub(p, q)):
@@ -205,6 +242,7 @@ def branches(node) -> list[np.ndarray]:
 
         new_pcb = pcb.copy()
         new_pcb[p] = t
+        #fill_in_certainties(new_pcb)
         out.append((new_pcb, p, q, start_node))
     return out
 
