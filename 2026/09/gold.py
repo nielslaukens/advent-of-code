@@ -1,302 +1,221 @@
-import copy
-import enum
-import functools
-import itertools
-import typing
-from typing import Any
-
 import numpy as np
 
-from tools import tree
+from tools import numpy_tools, tree, tuple_tools
 
-class Direction(enum.Enum):
-    UP = 1
-    DOWN = 2
-    LEFT = 3
-    RIGHT = 4
 
-class Tile:
-    def __init__(self, s: str):
-        self.s = s
+def neighbours(pcb: np.ndarray, c: tuple[int, int]) -> dict[str, tuple[int, int]]:
+    n = {
+        'up': (c[0]-1, c[1]),
+        'down': (c[0]+1, c[1]),
+        'left': (c[0], c[1]-1),
+        'right': (c[0], c[1]+1),
+    }
+    n = {
+        k: v
+        for k, v in n.items()
+        if tuple_tools.index_in_range(v, pcb.shape)
+    }
+    return n
 
-    def __str__(self) -> str:
-        return self.s
+def next_tile_coord(tile: str, coords: tuple[int, int], prev_coords: tuple[int, int] | None = None) -> tuple[int, int]:
+    if tile in ['#', '.']:
+        raise ValueError("not a trace")
 
-    def __repr__(self) -> str:
-        return f"Tile({self.s})"
-
-    def can_connect(self, direction: Direction) -> bool|None:
-        if self.s == '#':
-            return False
-        if self.s == '.':
-            return None
-        if direction == Direction.UP:
-            return self.s in ['|', 'L', 'J']
-        if direction == Direction.DOWN:
-            return self.s in ['|', 'F', '7']
-        if direction == Direction.LEFT:
-            return self.s in ['-', '7', 'J']
-        if direction == Direction.RIGHT:
-            return self.s in ['-', 'F', 'L']
-        raise RuntimeError('unreachable')
-
-    @classmethod
-    def from_directions(cls, directions: set[Direction]) -> 'Tile':
-        if len(directions) != 2:
-            raise ValueError("Must have 2 directions")
-
-        if Direction.UP in directions and Direction.DOWN in directions:
-            return cls('|')
-        if Direction.LEFT in directions and Direction.RIGHT in directions:
-            return cls('-')
-        if Direction.UP in directions and Direction.RIGHT in directions:
-            return cls('L')
-        if Direction.RIGHT in directions and Direction.DOWN in directions:
-            return cls('F')
-        if Direction.DOWN in directions and Direction.LEFT in directions:
-            return cls('7')
-        if Direction.LEFT in directions and Direction.UP in directions:
-            return cls('J')
-        raise RuntimeError('unreachable')
-
-    @classmethod
-    def from_neighbors(cls, neighbors: dict[Direction, Tile|None]) -> list['Tile']:
-        can_connect = {
-            Direction.UP: neighbors[Direction.UP].can_connect(direction=Direction.DOWN) if neighbors.get(Direction.UP) is not None else False,
-            Direction.LEFT: neighbors[Direction.LEFT].can_connect(direction=Direction.RIGHT) if neighbors.get(Direction.LEFT) is not None else False,
-            Direction.RIGHT: neighbors[Direction.RIGHT].can_connect(direction=Direction.LEFT) if neighbors.get(Direction.RIGHT) is not None else False,
-            Direction.DOWN: neighbors[Direction.DOWN].can_connect(direction=Direction.UP) if neighbors.get(Direction.DOWN) is not None else False,
-        }
-        must_connect = {
-            k
-            for k, v in can_connect.items()
-            if v is True
-        }
-        allow_connect = {
-            k
-            for k, v in can_connect.items()
-            if v is True or v is None
-        }
-
-        assert len(must_connect) <= 2, 'logic error'
-        assert len(allow_connect) >= 2, 'logic error'
-
-        options = []
-        for other_tuple in itertools.combinations([
-            k
-            for k in can_connect.keys()
-            if can_connect[k] is not False and k not in must_connect
-        ], 2 - len(must_connect)):
-            dirs = must_connect | set(other_tuple)
-            options.append(cls.from_directions(dirs))
-        return options
-
-class Pcb:
-    def __init__(self, pcb: list[list[Tile]]) -> None:
-        self.pcb = pcb
-
-    @functools.cached_property
-    def size(self) -> tuple[int, int]:
-        return (len(self.pcb), len(self.pcb[0]))
-
-    def __str__(self) -> str:
-        return '\n'+'\n'.join([
-            ''.join([str(tile) for tile in row])
-            for row in self.pcb
-        ])
-
-    def unknowns(self) -> int:
-        return sum([
-            1 if cell.s == '.' else 0
-            for i, row in enumerate(self.pcb)
-            for j, cell in enumerate(row)
-        ])
-
-    def price(self) -> int:
-        COST = {
-            '#': 0,
-            '.': 0,
-            '|': 2,
-            '-': 3,
-            'F': 5,
-            '7': 7,
-            'L': 11,
-            'J': 13,
-        }
-        total_cost = 0
-        for i, row in enumerate(self.pcb):
-            for j, cell in enumerate(row):
-                base_cost = COST[cell.s]
-                position_factor = 1 + i + 1000*j
-                total_cost += base_cost * position_factor
-        return total_cost
-
-    def iter(self, callback: typing.Callable[[Tile, tuple[int, int], dict[Direction, Tile|None]], int]) -> int:
-        res = 0
-        for i, row in enumerate(self.pcb):
-            for j, tile in enumerate(row):
-                n = self._neighbours(i, j)
-                res += callback(tile, (i, j), n)
-        return res
-
-    def _neighbours(self, i: int, j: int) -> dict[Any, Any]:
-        n = {}
-        if 0 <= i - 1:
-            n[Direction.UP] = self.pcb[i - 1][j]
-        if 0 <= j - 1:
-            n[Direction.LEFT] = self.pcb[i][j - 1]
-        if i + 1 <= self.size[0] - 1:
-            n[Direction.DOWN] = self.pcb[i + 1][j]
-        if j + 1 <= self.size[1] - 1:
-            n[Direction.RIGHT] = self.pcb[i][j + 1]
-        return n
-
-    def fill_in_certainties(self) -> Pcb:
-        new_pcb = Pcb(copy.deepcopy(self.pcb))
-        def try_fill_in(tile, coord, neigh) -> int:
-            if tile.s != '.':
-                return 0
-            t = Tile.from_neighbors(neigh)
-            if len(t) > 1:
-                return 0
-            new_pcb.pcb[coord[0]][coord[1]] = t[0]
-            return 1
-
-        changed = 1
-        while changed:
-            changed = new_pcb.iter(try_fill_in)
-        return new_pcb
-
-    def try_uncertainties(self) -> list[Pcb]:
-        for i, row in enumerate(self.pcb):
-            for j, tile in enumerate(row):
-                if tile.s == '.':
-                    options = Tile.from_neighbors(self._neighbours(i, j))
-                    assert len(options) > 1, 'should already be filled in as a certainty'
-                    pcbs = []
-                    for opt in options:
-                        new_pcb = Pcb(copy.deepcopy(self.pcb))
-                        new_pcb.pcb[i][j] = opt
-                        pcbs.append(new_pcb)
-                    return pcbs
-        return []
-
-    def _walk(self, current_coords: tuple[int, int], prev_coords: tuple[int, int] | None, pick: int = 0) -> tuple[int, int]:
-        tile = self.pcb[current_coords[0]][current_coords[1]]
-        if tile.s in ['#', '.']:
-             raise ValueError("not a trace")
-        if tile.s == '-':
-            neig = [
-                (current_coords[0], current_coords[1]-1),
-                (current_coords[0], current_coords[1]+1),
-            ]
-        elif tile.s == '|':
-            neig = [
-                (current_coords[0]-1, current_coords[1]),
-                (current_coords[0]+1, current_coords[1]),
-            ]
-        elif tile.s == 'L':
-            neig = [
-                (current_coords[0]-1, current_coords[1]),
-                (current_coords[0], current_coords[1]+1),
-            ]
-        elif tile.s == 'F':
-            neig = [
-                (current_coords[0], current_coords[1]+1),
-                (current_coords[0]+1, current_coords[1]),
-            ]
-        elif tile.s == '7':
-            neig = [
-                (current_coords[0]+1, current_coords[1]),
-                (current_coords[0], current_coords[1]-1),
-            ]
-        elif tile.s == 'J':
-            neig = [
-                (current_coords[0], current_coords[1]-1),
-                (current_coords[0]-1, current_coords[1]),
-            ]
-        else:
-            raise AssertionError('unreachable')
-
-        if prev_coords is None:
-            return neig[pick]
-        if prev_coords == neig[0]:
-            return neig[1]
-        if prev_coords == neig[1]:
-            return neig[0]
-        raise AssertionError('unreachable')
-
-    def walk_cycle(self, coords: tuple[int, int]) -> list[tuple[int, int]]:
-        c = [
-            coords,
+    if tile == '-':
+        ways = [
+            (coords[0], coords[1] - 1),
+            (coords[0], coords[1] + 1),
         ]
-        p = coords
-        n = self._walk(coords, None)
-        while n != coords:
-            if self.pcb[n[0]][n[1]] == '.':
-                return ValueError('not a cycle')
-            c.append(n)
-            n, p = self._walk(n, p), n
+    elif tile == '|':
+        ways = [
+            (coords[0] - 1, coords[1]),
+            (coords[0] + 1, coords[1]),
+        ]
+    elif tile == 'L':
+        ways = [
+            (coords[0] - 1, coords[1]),
+            (coords[0], coords[1] + 1),
+        ]
+    elif tile == 'F':
+        ways = [
+            (coords[0], coords[1] + 1),
+            (coords[0] + 1, coords[1]),
+        ]
+    elif tile == '7':
+        ways = [
+            (coords[0] + 1, coords[1]),
+            (coords[0], coords[1] - 1),
+        ]
+    elif tile == 'J':
+        ways = [
+            (coords[0], coords[1] - 1),
+            (coords[0] - 1, coords[1]),
+        ]
+    else:
+        raise AssertionError('unknown tile')
 
-        return c
+    if prev_coords is None:
+        return ways[0]  # arbitrarily pick 0
+    if prev_coords == ways[0]:
+        return ways[1]
+    if prev_coords == ways[1]:
+        return ways[0]
+    raise ValueError('tile unreachable from prev_coords')
 
-    def num_of_cycles(self) -> int:
-        cycle_id = np.full(self.size, fill_value=-1, dtype=int)
-        max_cycle = 0
-        for i, row in enumerate(self.pcb):
-            for j, tile in enumerate(row):
-                if self.pcb[i][j].s in ['#', '.']:
-                    cycle_id[i, j] = 0
-                if cycle_id[i, j] >= 0:
-                    continue
-                try:
-                    cycle = self.walk_cycle((i, j))
-                    for c in cycle:
-                        cycle_id[c] = max_cycle+1
-                    max_cycle += 1
-                except ValueError:
-                    pass
-        return max_cycle
+def tiles_from_coords(delta: tuple[int, int]) -> list[str]:
+    if delta == (0, 1):  # moved right
+        return ['J', '-', '7']
+    elif delta == (0, -1):  # moved left
+        return ['F', '-', 'L']
+    elif delta == (1, 0):  # moved down
+        return ['L', '|', 'J']
+    elif delta == (-1, 0):  # moved up
+        return ['7', '|', 'F']
+    raise AssertionError('unreachable')
 
+def empty_tiles(pcb: np.ndarray) -> int:
+    s = 0
+    with np.nditer(pcb) as it:
+        for tile in it:
+            if tile == '.':
+                return True
+    return False
+
+
+def price(pcb: np.ndarray) -> int:
+    COST = {
+        '#': 0,
+        '.': 0,
+        '|': 2,
+        '-': 3,
+        'F': 5,
+        '7': 7,
+        'L': 11,
+        'J': 13,
+    }
+    total_cost = 0
+    with np.nditer(pcb, flags=['multi_index'], op_flags=['readonly']) as it:
+        for tile in it:
+            base_cost = COST[tile.item()]
+            position_factor = 1 + it.multi_index[0] + 1000*it.multi_index[1]
+            total_cost += base_cost * position_factor
+    return total_cost
 
 with open("input.txt", "r") as f:
-    pcb = Pcb([
+    pcb = [
         [
-            Tile(tile)
+            tile
             for tile in line.strip()
         ]
         for line in f.readlines()
-    ])
-#print(pcb)
-#print()
-pcb = pcb.fill_in_certainties()
+    ]
+    pcb = np.array(pcb, dtype=str)
 
-def branches(pcb: Pcb) -> typing.Generator[Pcb, None, None]:
-    for opt in pcb.try_uncertainties():
-        try:
-            new_pcb = opt.fill_in_certainties()
-            yield new_pcb
-        except AssertionError as e:
-            pass  # impossible PCB; probably because of a bad choice earlier
+print(numpy_tools.str_values_only(pcb))
 
-solution = None
-it = tree.TraverseTreeDepthFirstPre(pcb, branches)
+# find an existing trace
+with np.nditer(pcb, flags=['multi_index'], op_flags=['readonly']) as it:
+    for tile in it:
+        if tile in ["-", "|", "L", "F", "7", "J"]:
+            p = it.multi_index
+            break
+assert p is not None
+
+
+def tile_directions(tile: str) -> set[tuple[int, int]] | None:
+    if tile == '-':
+        return set([(0, -1), (0, 1)])
+    elif tile == '|':
+        return set([(-1, 0), (1, 0)])
+    elif tile == 'L':
+        return set([(-1, 0), (0, 1)])
+    elif tile == 'F':
+        return set([(0, 1), (1, 0)])
+    elif tile == '7':
+        return set([(1, 0), (0, -1)])
+    elif tile == 'J':
+        return set([(0, -1), (-1, 0)])
+    elif tile == '#':
+        return set()
+    else:
+        return None
+
+def is_compatible(tile: str, neighbor: str, delta: tuple[int, int]) -> bool:
+    if neighbor == '.':
+        return True
+
+    overlap = {
+        (0, 0): 1,
+        delta: 1,
+    }
+
+    tile_dir = tile_directions(tile)
+    assert tile_dir is not None
+    for d in tile_dir:
+        overlap[d] = overlap.get(d, 0) + 1
+
+    neigh_dir = tile_directions(neighbor)
+    assert neigh_dir is not None
+    for d in neigh_dir:
+        e = tuple_tools.tuple_add(d, delta)
+        overlap[e] = overlap.get(e, 0) + 1
+
+    compatible = overlap[(0, 0)] == overlap[delta]
+    return compatible
+
+
+def branches(node) -> list[np.ndarray]:
+    pcb, p, q, start_node = node
+    try:
+        p, q = next_tile_coord(pcb[p], p, q), p
+    except ValueError:
+        # tile p unreachable from q
+        return []
+
+    if not tuple_tools.index_in_range(p, pcb.shape):
+        # ran into edge
+        return []
+
+    if pcb[p] == '#':
+        # we ran into an obstacle, abort exploring this branch
+        return []
+    if pcb[p] != '.':
+        # existing trace
+        if p == start_node:  # cycle
+            return []
+        return [(pcb, p, q, start_node)]
+
+    assert pcb[p] == '.'
+    neighs = neighbours(pcb, p)
+
+    out = []
+    for t in tiles_from_coords(tuple_tools.tuple_sub(p, q)):
+        compatible_with_neighbours = True
+        for n in neighs.values():
+            if n != q and not is_compatible(t, pcb[n], tuple_tools.tuple_sub(n, p)):
+                compatible_with_neighbours = False
+                break
+        if not compatible_with_neighbours:
+            continue
+
+        n = next_tile_coord(t, p, q)
+        if not tuple_tools.index_in_range(n, pcb.shape):
+            # we bumped into a wall
+            continue
+
+        new_pcb = pcb.copy()
+        new_pcb[p] = t
+        out.append((new_pcb, p, q, start_node))
+    return out
+
+it = tree.TraverseTreeDepthFirstPre((pcb, p, None, p), branches)
 for node in it:
-    #print(node)
-    nc = node.num_of_cycles()
-    if nc > 1:
-        #print('multiple cycles found, dropping this branch')
-        it.dont_descend_into_current_node()
-        continue
-    u = node.unknowns()
-    print(f"Unknowns: {u}")
-    if nc == 1 and u > 0:
-        #print('one cycle, with still tiles to go; dropping this branch')
-        it.dont_descend_into_current_node()
-        continue
-    if node.unknowns() == 0:
+    #print(numpy_tools.str_values_only(node[0], node[1]))
+    #print()
+    n = next_tile_coord(node[0][node[1]], node[1], node[2])
+    if n == p and not empty_tiles(node[0]):
         solution = node
         break
 
-print(solution)
-print(solution.price())
+print(numpy_tools.str_values_only(solution[0]))
+print(price(solution[0]))

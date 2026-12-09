@@ -30,7 +30,7 @@ def str_highlight_value(array: numpy.ndarray, value: typing.Union[int, str]) -> 
     return re.sub(f'\\b({value})\\b', lambda m: highlight(m.group(1)), s)
 
 
-def str_values_only(array: numpy.ndarray) -> str:
+def str_values_only(array: numpy.ndarray, highlight: tuple[int, ...]|None = None) -> str:
     """
     Render the array, but without the '[]'.
     The first dimension is rendered vertically (i.e. indicates the line, or y position, counting down)
@@ -43,7 +43,10 @@ def str_values_only(array: numpy.ndarray) -> str:
             if it.multi_index[0] != prev_y:
                 prev_y = it.multi_index[0]
                 out += "\n"
-            out += str(occ)
+            if it.multi_index == highlight:
+                out += "\033[7m" + str(occ) + "\033[0m"
+            else:
+                out += str(occ)
     return out
 
 
