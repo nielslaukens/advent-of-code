@@ -10,6 +10,8 @@ from tools import tuple_tools, tree
 
 INPUT = "input.txt"
 
+Coord = tuple[int, int]
+
 class Direction(enum.Enum):
     UP = 'U'
     DOWN = 'D'
@@ -52,19 +54,20 @@ class NeighbourTiles:
         ]
 
 class Tile(enum.Enum):
-    O = ('#', '#', set())
-    E = ('.', ' ', None)
-    UD = ('|', '│', {Direction.UP, Direction.DOWN})
-    LR = ('-', '─', {Direction.LEFT, Direction.RIGHT})
-    UR = ('L', '└', {Direction.UP, Direction.RIGHT})
-    DR = ('F', '┌', {Direction.DOWN, Direction.RIGHT})
-    DL = ('7', '┐', {Direction.DOWN, Direction.LEFT})
-    UL = ('J', '┘', {Direction.UP, Direction.LEFT})
+    O = ('#', '#', 0, set())
+    E = ('.', ' ', 0, None)
+    UD = ('|', '│', 2, {Direction.UP, Direction.DOWN})
+    LR = ('-', '─', 3, {Direction.LEFT, Direction.RIGHT})
+    DR = ('F', '┌', 5, {Direction.DOWN, Direction.RIGHT})
+    DL = ('7', '┐', 7, {Direction.DOWN, Direction.LEFT})
+    UR = ('L', '└', 11, {Direction.UP, Direction.RIGHT})
+    UL = ('J', '┘', 13, {Direction.UP, Direction.LEFT})
 
-    def __new__(cls, ascii: str, unicode: str, connects_to: set[Direction]|None) -> 'Tile':
+    def __new__(cls, ascii: str, unicode: str, cost: int, connects_to: set[Direction]|None) -> 'Tile':
         obj = object.__new__(cls)
         obj._value_ = ascii
         obj.unicode = unicode
+        obj.cost = cost
         obj.connects_to = None if connects_to is None else frozenset(connects_to)
         return obj
 
@@ -362,10 +365,20 @@ class Pcb:
 
 
     def explore(self):
-        for trace in self._traces():
+        traces = self._traces()
+        for i, trace in enumerate(traces):
+            print(f"Exploring {i}/{len(traces)}")
             self._explore(trace, 0)
             #self._explore(trace, -1)
 
+    def price(self) -> int:
+        total_cost = 0
+        with np.nditer(self._pcb, flags=["multi_index"], op_flags=['readonly']) as it:
+            for t in it:
+                base_cost = Tile(t).cost
+                position_factor = 1 + it.multi_index[0] + 1000*it.multi_index[1]
+                total_cost += base_cost * position_factor
+        return total_cost
 
 with open(INPUT, "r") as f:
     pcb = [list(line.strip()) for line in f.readlines()]
@@ -380,6 +393,10 @@ pcb.print()
 print(f"{pcb.unknown_tiles} unknown tiles after certainties")
 print()
 
-pcb.explore()
-pcb.print()
-print(f"{pcb.unknown_tiles} unknown tiles after exploration")
+while pcb.unknown_tiles > 0:
+    pcb.explore()
+    pcb.fill_in_certainties()
+    pcb.print()
+    print(f"{pcb.unknown_tiles} unknown tiles after exploration")
+
+print(pcb.price())
